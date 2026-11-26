@@ -1,4 +1,4 @@
-# FYP – Parking Space Detection
+# FYP – Parking Space Detection (Ultrasonic + Firebase)
 
 A final-year project that detects whether parking spaces are **occupied or available** using ultrasonic distance sensors, sends the readings to the cloud over Wi-Fi, and shows the live status on a web dashboard.
 
@@ -6,12 +6,12 @@ A final-year project that detects whether parking spaces are **occupied or avail
 
 ## Overview
 
-Finding a free parking space wastes time. This prototype monitors individual parking spots with low-cost sensors and publishes each spot's status in real time, so a driver (or an operator) can see how many spaces are free without walking the floor.
+Finding a free parking space wastes time. This prototype monitors three parking spots with low-cost sensors and publishes each spot's status in real time, so a driver (or an operator) can see how many spaces are free without walking the floor.
 
 The system has three parts:
 
 1. **Sensor node (Arduino, C++)** – measures the distance above each parking spot, decides whether it is occupied, and lights an LED for each spot.
-2. **Cloud database (Firebase Realtime Database)** – receives the readings over Wi-Fi through the Firebase REST/SDK interface and pushes changes to every connected client.
+2. **Cloud database (Firebase Realtime Database)** – receives the readings over Wi-Fi and pushes changes to every connected client.
 3. **Web dashboard (HTML + JavaScript)** – subscribes to the database and shows total, occupied and available spots, plus the last update time of each spot.
 
 ## System architecture
@@ -20,50 +20,63 @@ The system has three parts:
 Ultrasonic sensors (3 spots)
         |
         v
-Arduino board  --Wi-Fi-->  Firebase Realtime Database  --live updates-->  Web dashboard
- (C++ firmware)            (/Floor1/Reading1 ...)                          (Firebase JavaScript SDK)
+Arduino UNO R4 WiFi  --Wi-Fi-->  Firebase Realtime Database  --live updates-->  Web dashboard
+   (C++ sketch)                  (/Floor1/Reading1 ...)                          (Firebase JavaScript SDK)
         |
         +--> LED per spot (local indicator)
 ```
 
 ## How the detection works
 
-1. For each sensor, the firmware sends a 10 µs trigger pulse and measures the echo time with `pulseIn`.
-2. The echo time is converted to distance in centimetres: `distance = duration * 0.034 / 2`.
-3. If the distance is **15 cm or less**, the spot is marked **occupied**. A timeout or no echo (distance recorded as -1) is treated as not occupied.
-4. The LED for that spot is turned on when the spot is available and off when it is occupied.
-5. The firmware only writes to Firebase when a spot's status changes, plus one full sync at start-up. This reduces the number of database writes.
+1. For each sensor, the sketch sends a 10 µs trigger pulse and measures the echo time with `pulseIn` (30 ms timeout).
+2. The echo time is converted to distance in centimetres: `distance = duration * 0.034 / 2`. If no echo is received, the distance is set to -1.
+3. If the distance is greater than 0 and **15 cm or less** (`occupancyThreshold = 15`), the spot is marked **occupied**. A timeout or no echo is treated as not occupied.
+4. The LED pin for that spot is set LOW when the spot is occupied and HIGH when it is available.
+5. On the first pass, and whenever a spot's occupied status changes, the sketch writes to Firebase. This reduces the number of database writes.
 6. The loop repeats about once per second.
-
-The occupancy threshold is a single value (`occupancyThreshold`), so it can be adjusted for a different mounting height or vehicle size.
 
 ## Data model
 
-Each reading is stored under a floor and a reading number, for example `/Floor1/Reading1`:
+Each reading is stored under a floor and a reading number, from `/Floor1/Reading1` to `/Floor1/Reading3`:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `Distance` | integer | Measured distance in cm (-1 if no echo was received) |
 | `Occupied` | boolean | `true` when the distance is within the threshold |
-| `FloorID` | integer | Floor number |
-| `SpotID` | integer | Parking spot number on that floor |
-| `Time` | string | Time of the update, synchronised from an NTP server (UTC+8, Hong Kong time) |
+| `FloorID` | integer | Floor number (1) |
+| `SpotID` | integer | Parking spot number (1 to 3) |
+| `Time` | string | Time of the update from an NTP server (`pool.ntp.org`, UTC+8) |
+
+## Pin configuration
+
+| Spot | Trig pin | Echo pin | LED pin |
+|------|----------|----------|---------|
+| 1 | 7 | 8 | 11 |
+| 2 | 5 | 6 | 10 |
+| 3 | 3 | 4 | 9 |
 
 ## Web dashboard
 
-The dashboard uses the Firebase JavaScript SDK and listens to the database with a live subscription (`onValue`), so the page updates without a manual refresh. It:
+The dashboard (`web/index.html`) uses the Firebase JavaScript SDK 12.6.0 and listens to the database root with `onValue`, so the page updates without a manual refresh. It:
 
 - loops through every floor and reading in the database;
 - counts total, occupied and available spots;
 - shows each spot with a colour-coded status (red for occupied, green for available) and its last updated time;
-- shows a connection or database error message if the data cannot be loaded.
+- shows a database or script error message if the data cannot be loaded.
 
 ## Hardware
 
-- Wi-Fi-capable Arduino-compatible board
+- Arduino UNO R4 WiFi (the sketch uses the `WiFiS3` library)
 - 3 ultrasonic distance sensors (trigger and echo pins)
 - 3 LEDs, one per parking spot
 - Wi-Fi network with internet access
+
+## Libraries used by the sketch
+
+- `WiFiS3`
+- `Firebase`
+- `NTPClient`
+- `WiFiUdp`
 
 ## Technologies
 
@@ -72,51 +85,42 @@ The dashboard uses the Firebase JavaScript SDK and listens to the database with 
 | Embedded | Arduino, C++, ultrasonic sensing, Wi-Fi, NTP client |
 | Cloud / API | Firebase Realtime Database |
 | Web | HTML, CSS, JavaScript (Firebase JavaScript SDK) |
-| Tooling | Vite, React, TypeScript, ESLint (project scaffold in this repository) |
 
-## Repository status
+## Repository structure
 
-- `src/`, `index.html`, `vite.config.ts` and the TypeScript/ESLint configuration are the **Vite + React + TypeScript scaffold**. The `App.tsx` page is still the default starter page.
-- The working sensor firmware and the dashboard described above were developed separately and are **not yet included in this repository**.
-- `GEMINI.md` is a generic AI-assistant guideline file created by the Firebase Studio environment. It does not describe a trained model; this project does **not** use machine learning or computer vision. Detection is based on a distance threshold from ultrasonic sensors.
-
-## Getting started
-
-### Run the React scaffold
-
-```bash
-git clone https://github.com/ac0915/FYP_ParkingSpotDetection.git
-cd FYP_ParkingSpotDetection
-npm install
-npm run dev
+```text
+arduino/FYP_arduino/FYP_arduino.ino            Sensor sketch
+arduino/FYP_arduino/arduino_secrets.h.example  Template for Wi-Fi and Firebase values
+web/index.html                                 Live dashboard
+web/firebase-config.example.js                 Template for the dashboard's Firebase settings
 ```
 
-Open the address shown in the terminal (usually `http://localhost:5173`).
+The Vite + React files in the repository root (`src/`, `package.json`, `vite.config.ts` and related configuration) are an unused project scaffold and are not part of the working system. `GEMINI.md` is a generic AI-assistant guideline file. This project does **not** use machine learning or computer vision; detection is based on a distance threshold from the ultrasonic sensors.
 
-### Build for production
+## Keeping secrets out of Git
 
-```bash
-npm run build
-```
+Private values are kept in two files that are listed in `.gitignore` and never committed:
 
-The output is written to the `dist` folder.
+- `arduino/FYP_arduino/arduino_secrets.h` – Wi-Fi name and password, Firebase host and credential.
+- `web/firebase-config.js` – Firebase web app settings for the dashboard.
 
-### Configure the sensor node and dashboard
+Only the `.example` templates are stored in the repository.
 
-Create your own Firebase project and Realtime Database, then store the following values in a private configuration file that is **not committed to Git**:
+## Setup
 
-- Wi-Fi network name and password
-- Firebase database host and authentication key
-- Firebase web app configuration for the dashboard
+1. Copy `arduino/FYP_arduino/arduino_secrets.h.example` to `arduino/FYP_arduino/arduino_secrets.h` and fill in your own Wi-Fi and Firebase values.
+2. Open `arduino/FYP_arduino/FYP_arduino.ino` in the Arduino IDE, install the libraries above, and upload the sketch to the board.
+3. Copy `web/firebase-config.example.js` to `web/firebase-config.js` and fill in your Firebase web app values.
+4. Open `web/index.html` in a browser. It loads the Firebase SDK from the internet.
 
-Never publish real keys or Wi-Fi credentials in a public repository. Restrict database access with Firebase security rules.
+Restrict database access with Firebase security rules before using this outside a demo.
 
 ## Limitations and future work
 
 - Uses a fixed distance threshold, so a very low vehicle, an object on the spot or sensor noise can give wrong results.
 - Tested with a small prototype of three spots on one floor.
 - The dashboard has no login, and database rules should be tightened before real-world use.
-- Possible improvements: smoothing readings over several samples, adding more floors, storing occupancy history, sending alerts, and moving the dashboard into the React app.
+- Possible improvements: smoothing readings over several samples, adding more floors, storing occupancy history, sending alerts, and a React version of the dashboard.
 
 ## Demo
 
